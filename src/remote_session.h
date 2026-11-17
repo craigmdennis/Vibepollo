@@ -52,6 +52,9 @@ namespace remote_session {
     std::string owner_uuid;
     std::uint64_t generation {};
     app_t app;
+    // Offer the owner a Terminate tile. Input-only mode hides every other
+    // configured app while a game runs, so the owner has no other way out.
+    bool owner_terminate {};
   };
 
   struct owner_t {
