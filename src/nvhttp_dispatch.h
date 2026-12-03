@@ -96,7 +96,7 @@ namespace nvhttp::dispatch {
     boost::property_tree::ptree tree;
     tree.put(std::string("root.") + operation, 0);
     tree.put("root.<xmlattr>.status_code", 503);
-    tree.put("root.<xmlattr>.status_message", "The PC stopped this stream request. Try again.");
+    tree.put("root.<xmlattr>.status_message", "The PC canceled this stream request. Try again.");
     std::ostringstream data;
     boost::property_tree::write_xml(data, tree);
     response->write(data.str());

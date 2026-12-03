@@ -6849,7 +6849,6 @@ launch_session->exact_target_hold.reset();
     auto verified_client = get_verified_cert(request);
     const auto request_client_identity = resolve_client_identity(request, verified_client);
     if (!verified_client || request_client_identity.uuid.empty()) {
-      BOOST_LOG(warning) << "Rejected a cancel request without a paired TLS client identity.";
       tree.put("root.cancel", 0);
       tree.put("root.<xmlattr>.status_code", 403);
       tree.put("root.<xmlattr>.status_message", "This device isn't paired with the PC. Pair it again.");
