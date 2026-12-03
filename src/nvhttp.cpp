@@ -522,7 +522,7 @@ namespace nvhttp {
           remote_display_topology::mode_t mode;
           if (std::sscanf(std::string {requested_mode}.c_str(), "%dx%d@%d", &mode.width, &mode.height, &mode.refresh_hz) != 3 ||
               mode.width <= 0 || mode.height <= 0 || mode.refresh_hz <= 0) {
-            return remote_session::monitor_runtime_state_t {.retryable = true, .error = "Remote Monitor requested an invalid display mode."};
+            return remote_session::monitor_runtime_state_t {.retryable = true, .error = "The PC can't use that display mode. Choose another resolution."};
           }
           mode.hdr = hdr_requested;
           refresh_remote_monitor_baseline(has_stream_session_activity());
@@ -790,7 +790,7 @@ namespace nvhttp {
         .activate_or_resume = [](std::string_view uuid, std::string_view label, std::string_view requested_mode, const bool hdr_requested, std::uint64_t generation) -> remote_session::monitor_runtime_state_t {
           remote_display_topology::mode_t mode;
           if (std::sscanf(std::string {requested_mode}.c_str(), "%dx%d@%d", &mode.width, &mode.height, &mode.refresh_hz) != 3 || mode.width <= 0 || mode.height <= 0 || mode.refresh_hz <= 0) {
-            return remote_session::monitor_runtime_state_t {.retryable = true, .error = "Remote Monitor requested an invalid display mode."};
+            return remote_session::monitor_runtime_state_t {.retryable = true, .error = "The PC can't use that display mode. Choose another resolution."};
           }
           mode.hdr = hdr_requested;
           refresh_remote_monitor_baseline(has_stream_session_activity());
@@ -1537,11 +1537,13 @@ namespace nvhttp {
       launch_session->virtual_display_catalog_error.clear();
       if (no_active_sessions && VDISPLAY::hasOwnedSunshineVirtualDisplays() &&
           (!request_virtual_display || shared_virtual_display_mode) && !VDISPLAY::allowsSharedCatalogCapture()) {
-        launch_session->virtual_display_catalog_error = "The retained private catalog requires its owner's private bundled display; the existing target was preserved.";
+        BOOST_LOG(warning) << "Retained virtual display catalog requires its owner's private bundled display; keeping the existing target.";
+        launch_session->virtual_display_catalog_error = "The PC's saved display belongs to another device. Restart the PC and try again.";
         return;
       }
       if (!no_active_sessions && !VDISPLAY::allowsSharedCatalogCapture()) {
-        launch_session->virtual_display_catalog_error = "Unable to verify that the current capture display has an unrestricted catalog; this client cannot share it.";
+        BOOST_LOG(warning) << "Capture display catalog is not unrestricted; a second client cannot share this target.";
+        launch_session->virtual_display_catalog_error = "This PC's display can't be shared with another device.";
         return;
       }
       if (launch_session->requested_resolution_only) {
@@ -1549,12 +1551,12 @@ namespace nvhttp {
             !config::video.dd.use_sunshine_virtual_display_driver || !no_active_sessions ||
             launch_session->role != remote_session::role_e::game || is_input_only) {
           launch_session->virtual_display_catalog_error =
-            "Requested-resolution catalog requires this client's private bundled-driver display at a session boundary; shared, physical and peer sessions cannot use it.";
+            "This PC can only match the requested resolution for its own game streams.";
           return;
         }
         if (!VDISPLAY::supportsRequestedResolutionCatalog()) {
           launch_session->virtual_display_catalog_error =
-            "Requested-resolution catalog is unavailable: the opened bundled virtual display producer must support control protocol 3.8 or later.";
+            "The PC's virtual display driver is too old to match the requested resolution. Update Apollo on the PC.";
           return;
         }
       }
@@ -1568,11 +1570,18 @@ namespace nvhttp {
         const auto matches = VDISPLAY::virtualDisplayCatalogMatches(
           virtual_display_stable_guid, desired.width, desired.height, launch_session->requested_resolution_only);
         if (!matches) {
-          launch_session->virtual_display_catalog_error = "Unable to verify the retained virtual display catalog; the existing target was preserved.";
+          if (matches.has_value()) {
+            BOOST_LOG(info) << "Retained virtual display catalog differs from the requested mode ("
+                            << desired.width << 'x' << desired.height << "); keeping the existing target.";
+          } else {
+            BOOST_LOG(warning) << "Could not query the retained virtual display catalog; keeping the existing target.";
+          }
+          launch_session->virtual_display_catalog_error = "The PC couldn't check its saved virtual display. Restart the PC and try again.";
           return;
         }
         if (!config::video.dd.use_sunshine_virtual_display_driver && VDISPLAY::hasOwnedSunshineVirtualDisplays()) {
-          launch_session->virtual_display_catalog_error = "The retained Sunshine display still belongs to the bundled provider; select that provider before resuming. The target was preserved.";
+          BOOST_LOG(warning) << "Retained display belongs to the bundled Sunshine provider, but the configured provider is different.";
+          launch_session->virtual_display_catalog_error = "The PC's saved display uses a different display driver. Change the virtual display provider in Apollo and try again.";
           return;
         }
         if (!*matches || launch_session->requested_resolution_only) allow_display_changes = true;
@@ -2072,7 +2081,7 @@ namespace nvhttp {
             launch_session->framegen_refresh_multiplier = 1;
             launch_session->framegen_fixed_refresh = false;
             if (launch_session->requested_resolution_only) {
-              launch_session->virtual_display_catalog_error = "Requested-resolution virtual display creation or producer-state verification failed; no full-catalog fallback was accepted.";
+              launch_session->virtual_display_catalog_error = "The PC couldn't create a virtual display for the requested resolution.";
             }
             BOOST_LOG(warning) << "Virtual display creation failed.";
           }
@@ -3551,7 +3560,7 @@ namespace nvhttp {
           ++session;
           continue;
         }
-        close_pending_pairing_response(session->second, 408, "Pairing request expired"sv);
+        close_pending_pairing_response(session->second, 408, "Pairing timed out. Try again."sv);
         session = map_id_sess.erase(session);
       }
     }
@@ -3559,7 +3568,9 @@ namespace nvhttp {
     void fail_pair(pair_session_t &sess, pt::ptree &tree, const std::string status_msg) {
       tree.put("root.paired", 0);
       tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", status_msg);
+      // The client shows this in the pairing dialog, so it gets one short sentence
+      // while the technical reason stays in the log.
+      tree.put("root.<xmlattr>.status_message", "Pairing failed. Try again.");
       remove_session(sess);  // Security measure, delete the session when something went wrong and force a re-pair
       BOOST_LOG(warning) << "Pair attempt failed due to " << status_msg;
     }
@@ -3894,13 +3905,13 @@ namespace nvhttp {
     // show verbatim in their error dialog, so it has to explain the fix rather than just fail.
     inline std::string permission_denied_status_message(const verified_client_t &verified_client, std::string_view perm_label) {
       if (!verified_client) {
-        return "Permission denied: this device's certificate is not recognized by the host. Unpair and pair this device again.";
+        return "Permission denied: this device isn't recognized by the PC. Pair this device again.";
       }
       std::string msg;
       msg.reserve(160);
-      msg += "Permission denied: this device lacks the \"";
+      msg += "Permission denied: this device doesn't have the \"";
       msg += perm_label;
-      msg += "\" permission. Enable it on the host in the Vibepollo Web UI under Client Management.";
+      msg += "\" permission. Turn it on in Apollo under Client Management.";
       return msg;
     }
 
@@ -4084,23 +4095,25 @@ namespace nvhttp {
 
       if (!config::sunshine.enable_pairing) {
         tree.put("root.<xmlattr>.status_code", 403);
-        tree.put("root.<xmlattr>.status_message", "Pairing is disabled for this instance");
+        tree.put("root.<xmlattr>.status_message", "Pairing is turned off on this PC. Turn it on in Apollo and try again.");
 
         return;
       }
 
       auto args = request->parse_query_string();
       if (args.find("uniqueid"s) == std::end(args)) {
+        BOOST_LOG(warning) << "Pairing request rejected: missing uniqueid parameter.";
         tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Missing uniqueid parameter");
+        tree.put("root.<xmlattr>.status_message", "Pairing failed. Try again.");
 
         return;
       }
 
       auto uniqID {get_arg(args, "uniqueid")};
       if (!pairing_policy::valid_unique_id(uniqID)) {
+        BOOST_LOG(warning) << "Pairing request rejected: invalid uniqueid.";
         tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Invalid uniqueid");
+        tree.put("root.<xmlattr>.status_message", "Pairing failed. Try again.");
         return;
       }
       expire_pairing_sessions_locked(std::chrono::steady_clock::now());
@@ -4116,12 +4129,16 @@ namespace nvhttp {
                                      existing->second.client.cert == util::from_hex_vec(client_certificate, true);
           const auto admission = pairing_policy::admit_pending_session(uniqID, client_certificate, salt, map_id_sess.size(), replacing, same_identity);
           if (!admission.accepted) {
-            tree.put("root.<xmlattr>.status_code", admission.failure_message == "Too many pending pairing sessions"sv ? 429 : 400);
-            tree.put("root.<xmlattr>.status_message", admission.failure_message);
+            const bool too_many = admission.failure_message == "Too many pending pairing sessions"sv;
+            BOOST_LOG(warning) << "Pairing admission rejected: " << admission.failure_message;
+            tree.put("root.<xmlattr>.status_code", too_many ? 429 : 400);
+            tree.put("root.<xmlattr>.status_message", too_many ?
+              "Too many pairing attempts. Wait a moment, then try again."sv :
+              "Pairing failed. Try again."sv);
             return;
           }
           if (replacing) {
-            close_pending_pairing_response(existing->second, 409, "Pairing request replaced by a newer request from the same client"sv);
+            close_pending_pairing_response(existing->second, 409, "A newer pairing request replaced this one. Try again."sv);
             map_id_sess.erase(existing);
           }
           pair_session_t sess;
@@ -4141,7 +4158,7 @@ namespace nvhttp {
           auto [ptr, inserted] = map_id_sess.emplace(std::move(session_id), std::move(sess));
           if (!inserted) {
             tree.put("root.<xmlattr>.status_code", 429);
-            tree.put("root.<xmlattr>.status_message", "Too many pending pairing sessions");
+            tree.put("root.<xmlattr>.status_message", "Too many pairing attempts. Wait a moment, then try again.");
             return;
           }
 
@@ -4154,7 +4171,7 @@ namespace nvhttp {
               otp_passphrase.clear();
               otp_device_name.clear();
               tree.put("root.<xmlattr>.status_code", 503);
-              tree.put("root.<xmlattr>.status_message", "OTP auth not available.");
+              tree.put("root.<xmlattr>.status_message", "One-time PIN pairing isn't available. Start pairing from Apollo and try again.");
             } else {
               auto hash = util::hex(crypto::hash(one_time_pin + ptr->second.async_insert_pin.salt + otp_passphrase), true);
 
@@ -4203,39 +4220,44 @@ namespace nvhttp {
 
       auto sess_it = map_id_sess.find(uniqID);
       if (sess_it == std::end(map_id_sess)) {
+        BOOST_LOG(warning) << "Pairing request rejected: unknown pairing session.";
         tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Invalid uniqueid");
+        tree.put("root.<xmlattr>.status_message", "Pairing failed. Try again.");
         return;
       }
 
 
       if (it = args.find("clientchallenge"); it != std::end(args)) {
         if (!pairing_policy::valid_hex_field(it->second, 2)) {
+          BOOST_LOG(warning) << "Pairing request rejected: invalid clientchallenge.";
           tree.put("root.<xmlattr>.status_code", 400);
-          tree.put("root.<xmlattr>.status_message", "Invalid clientchallenge");
+          tree.put("root.<xmlattr>.status_message", "Pairing failed. Try again.");
           return;
         }
         auto challenge = util::from_hex_vec(it->second, true);
         clientchallenge(sess_it->second, tree, challenge);
       } else if (it = args.find("serverchallengeresp"); it != std::end(args)) {
         if (!pairing_policy::valid_hex_field(it->second, 2)) {
+          BOOST_LOG(warning) << "Pairing request rejected: invalid serverchallengeresp.";
           tree.put("root.<xmlattr>.status_code", 400);
-          tree.put("root.<xmlattr>.status_message", "Invalid serverchallengeresp");
+          tree.put("root.<xmlattr>.status_message", "Pairing failed. Try again.");
           return;
         }
         auto encrypted_response = util::from_hex_vec(it->second, true);
         serverchallengeresp(sess_it->second, tree, encrypted_response);
       } else if (it = args.find("clientpairingsecret"); it != std::end(args)) {
         if (!pairing_policy::valid_hex_field(it->second, 34)) {
+          BOOST_LOG(warning) << "Pairing request rejected: invalid clientpairingsecret.";
           tree.put("root.<xmlattr>.status_code", 400);
-          tree.put("root.<xmlattr>.status_message", "Invalid clientpairingsecret");
+          tree.put("root.<xmlattr>.status_message", "Pairing failed. Try again.");
           return;
         }
         auto pairingsecret = util::from_hex_vec(it->second, true);
         clientpairingsecret(sess_it->second, tree, pairingsecret);
       } else {
+        BOOST_LOG(warning) << "Pairing request rejected: unsupported pairing request.";
         tree.put("root.<xmlattr>.status_code", 404);
-        tree.put("root.<xmlattr>.status_message", "Invalid pairing request");
+        tree.put("root.<xmlattr>.status_message", "Pairing failed. Try again.");
       }
     }
 
@@ -4254,7 +4276,7 @@ namespace nvhttp {
         tree.put("root.<xmlattr>.status_code", 400);
         tree.put(
           "root.<xmlattr>.status_message",
-          std::format("Pin must be 4 digits, {} provided", pin.size())
+          "The PIN must be four digits."
         );
         return false;
       }
@@ -4263,7 +4285,7 @@ namespace nvhttp {
       if (!std::all_of(pin.begin(), pin.end(), ::isdigit)) {
         tree.put("root.paired", 0);
         tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Pin must be numeric");
+        tree.put("root.<xmlattr>.status_message", "The PIN can only contain numbers.");
         return false;
       }
 
@@ -4921,16 +4943,17 @@ namespace nvhttp {
       ) {
         tree.put("root.resume", 0);
         tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Missing a required launch parameter");
+        tree.put("root.<xmlattr>.status_message", "The PC rejected the stream request. Try again.");
         return;
       }
 
       const auto verified_client = get_verified_cert(request);
       const auto request_client_identity = resolve_client_identity(request, verified_client);
       if (!verified_client || request_client_identity.uuid.empty()) {
+        BOOST_LOG(warning) << "Rejected a launch or resume request without a paired TLS client identity.";
         tree.put("root.resume", 0);
         tree.put("root.<xmlattr>.status_code", 403);
-        tree.put("root.<xmlattr>.status_message", "A paired TLS client identity is required");
+        tree.put("root.<xmlattr>.status_message", "This device isn't paired with the PC. Pair it again.");
         return;
       }
 
@@ -4943,7 +4966,7 @@ namespace nvhttp {
       if (cached_game.status == remote_session::cached_game_status_e::unavailable) {
         tree.put("root.resume", 0);
         tree.put("root.<xmlattr>.status_code", 404);
-        tree.put("root.<xmlattr>.status_message", "The application for this cached tile is no longer available");
+        tree.put("root.<xmlattr>.status_message", "This app is no longer available on the PC.");
         return;
       }
       const bool cached_running_game = cached_game.app && current_appid > 0 && cached_game.app->id == current_appid;
@@ -5009,7 +5032,7 @@ namespace nvhttp {
           tree.put("root.resume", 0);
           tree.put("root.gamesession", 0);
           tree.put("root.<xmlattr>.status_code", 404);
-          tree.put("root.<xmlattr>.status_message", "This system application has been removed");
+          tree.put("root.<xmlattr>.status_message", "This app has been removed from the PC.");
           return;
         }
         const auto decision = remote_session::dispatch(caller, game, owner, synthetic_control);
@@ -5019,7 +5042,7 @@ namespace nvhttp {
           // above. A denial here is a state/role conflict, not an authorization
           // failure, so do not show Moonlight a false permission error.
           tree.put("root.<xmlattr>.status_code", 409);
-          tree.put("root.<xmlattr>.status_message", "Remote session action conflicts with this client's current session state");
+          tree.put("root.<xmlattr>.status_message", "This request conflicts with the stream already running on the PC.");
           return;
         }
         remote_session::clear_app_replacement_confirmation(request_client_identity.uuid);
@@ -5096,7 +5119,7 @@ namespace nvhttp {
           if (!generation) {
             tree.put("root.resume", 0);
             tree.put("root.<xmlattr>.status_code", 409);
-            tree.put("root.<xmlattr>.status_message", "Remote session generation is no longer owned by this caller");
+            tree.put("root.<xmlattr>.status_message", "This stream session has already ended.");
             return;
           }
           (void) rtsp_stream::disconnect_remote_role_session(
@@ -5114,7 +5137,7 @@ namespace nvhttp {
               tree.put("root.resume", 0);
               tree.put("root.gamesession", 0);
               tree.put("root.<xmlattr>.status_code", 503);
-              tree.put("root.<xmlattr>.status_message", "Remote Monitor display release is retained for retry");
+              tree.put("root.<xmlattr>.status_message", "The PC is still releasing its last display. Try again in a moment.");
               return;
             }
           }
@@ -5143,7 +5166,7 @@ namespace nvhttp {
               !remote_owner_generation(request_client_identity.uuid, remote_session::role_e::monitor)) {
             tree.put("root.resume", 0);
             tree.put("root.<xmlattr>.status_code", 404);
-            tree.put("root.<xmlattr>.status_message", "No running game or retained Remote Monitor belongs to this caller");
+            tree.put("root.<xmlattr>.status_message", "No running game belongs to this device.");
             return;
           }
         }
@@ -5154,7 +5177,7 @@ namespace nvhttp {
             synthetic_control != remote_session::control_e::running_game) {
           tree.put("root.resume", 0);
           tree.put("root.<xmlattr>.status_code", 400);
-          tree.put("root.<xmlattr>.status_message", "Unsupported remote session control");
+          tree.put("root.<xmlattr>.status_message", "The PC doesn't support that stream control.");
           return;
         }
 
@@ -5199,7 +5222,7 @@ namespace nvhttp {
           if (!monitor_profile) {
             tree.put("root.resume", 0);
             tree.put("root.<xmlattr>.status_code", 409);
-            tree.put("root.<xmlattr>.status_message", "Disconnect Monitor before selecting a different Remote Monitor profile");
+            tree.put("root.<xmlattr>.status_message", "Disconnect the remote monitor before choosing another display.");
             return;
           }
         }
@@ -5207,7 +5230,7 @@ namespace nvhttp {
         if (monitor_profile && monitor_profile->target) {
           tree.put("root.resume", 0);
           tree.put("root.<xmlattr>.status_code", 409);
-          tree.put("root.<xmlattr>.status_message", "Exact target borrowing is disabled in this build.");
+          tree.put("root.<xmlattr>.status_message", "This PC doesn't allow borrowing another device's display.");
           return;
         }
 #endif
@@ -5228,7 +5251,7 @@ namespace nvhttp {
             !config::adapter_config_overrides_compatible_with_active(requested_runtime_overrides)) {
           tree.put("root.resume", 0);
           tree.put("root.<xmlattr>.status_code", 400);
-          tree.put("root.<xmlattr>.status_message", "Another stream is active with a different capture adapter selection");
+          tree.put("root.<xmlattr>.status_message", "Another device is already streaming with a different capture adapter.");
           return;
         }
 
@@ -5291,7 +5314,7 @@ namespace nvhttp {
         );
         if (launch_session->requested_resolution_only) {
           tree.put("root.<xmlattr>.status_code", 409);
-          tree.put("root.<xmlattr>.status_message", "Requested-resolution catalog is supported only for a private Windows game session.");
+          tree.put("root.<xmlattr>.status_message", "This PC can only match the requested resolution for its own game streams.");
           return;
         }
         launch_session->role_generation = launch_session->id;
@@ -5307,7 +5330,7 @@ namespace nvhttp {
           if ((!monitor_profile || !monitor_profile->target) && !launch_session->display_power_guard) {
             tree.put("root.resume", 0);
             tree.put("root.<xmlattr>.status_code", 503);
-            tree.put("root.<xmlattr>.status_message", "The desktop display could not be woken for streaming");
+            tree.put("root.<xmlattr>.status_message", "The PC's display didn't wake up. Wake it and try again.");
             return;
           }
 #endif
@@ -5353,7 +5376,7 @@ namespace nvhttp {
             tree.put("root.<xmlattr>.status_code", monitor.conflict ? 409 : monitor.retryable ? 503 : 500);
             tree.put(
               "root.<xmlattr>.status_message",
-              monitor.error.empty() ? "Remote Monitor exact capture target is not ready" : monitor.error
+              monitor.error.empty() ? "The PC's display isn't ready for streaming yet. Try again in a moment." : monitor.error
             );
             return;
           }
@@ -5385,7 +5408,7 @@ launch_session->exact_target_hold.reset();
           tree.put("root.resume", 0);
           tree.put("root.gamesession", 0);
           tree.put("root.<xmlattr>.status_code", 403);
-          tree.put("root.<xmlattr>.status_message", "Paired client authorization was revoked before stream admission");
+          tree.put("root.<xmlattr>.status_message", "This device's permission to stream was turned off on the PC.");
           return;
         }
         if (!rtsp_stream::launch_session_raise(launch_session)) {
@@ -5408,7 +5431,7 @@ launch_session->exact_target_hold.reset();
           }
           tree.put("root.resume", 0);
           tree.put("root.<xmlattr>.status_code", 409);
-          tree.put("root.<xmlattr>.status_message", "RTSP pending session admission was rejected");
+          tree.put("root.<xmlattr>.status_message", "The PC couldn't start the stream. Try again.");
           return;
         }
         keep_runtime_overrides = true;
@@ -5486,13 +5509,13 @@ launch_session->exact_target_hold.reset();
             remote_session::clear_app_replacement_confirmation(request_client_identity.uuid);
             tree.put("root.resume", 0);
             tree.put("root.<xmlattr>.status_code", 409);
-            tree.put("root.<xmlattr>.status_message", "Remote Input or Remote Monitor is active; launch Terminate before starting a different app");
+            tree.put("root.<xmlattr>.status_message", "Stop the remote input session before starting a different app.");
             return;
           }
           if (!requested_app || appid <= 0) {
             tree.put("root.resume", 0);
             tree.put("root.<xmlattr>.status_code", 404);
-            tree.put("root.<xmlattr>.status_message", "The requested replacement app was not found");
+            tree.put("root.<xmlattr>.status_message", "That app isn't available on the PC.");
             return;
           }
           if (config::video.remote_monitor_confirm_app_replacement) {
@@ -5573,7 +5596,7 @@ launch_session->exact_target_hold.reset();
         tree.put("root.<xmlattr>.status_code", 400);
         tree.put(
           "root.<xmlattr>.status_message",
-          "Another stream is active with a different capture adapter selection"
+          "Another device is already streaming with a different capture adapter."
         );
         return;
       }
@@ -5669,7 +5692,7 @@ launch_session->exact_target_hold.reset();
   #ifndef _WIN32
     if (launch_session->requested_resolution_only) {
       tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "Requested-resolution catalog requires the Windows bundled virtual display producer control 3.8 or later.");
+      tree.put("root.<xmlattr>.status_message", "The PC's virtual display driver is too old to match the requested resolution. Update Apollo on the PC.");
       return;
     }
 #endif
@@ -5746,7 +5769,7 @@ launch_session->exact_target_hold.reset();
       }
       if (launch_session->normal_vdd_capacity_rejected) {
         tree.put("root.<xmlattr>.status_code", 409);
-        tree.put("root.<xmlattr>.status_message", "Virtual display client limit reached");
+        tree.put("root.<xmlattr>.status_message", "The PC has reached its virtual display limit. Close another stream and try again.");
         tree.put("root.gamesession", 0);
         return;
       }
@@ -5784,8 +5807,8 @@ launch_session->exact_target_hold.reset();
         const bool capacity_rejected = normal_identity == linux_normal_identity_result_e::capacity_rejected;
         tree.put("root.<xmlattr>.status_code", capacity_rejected ? 409 : 503);
         tree.put("root.<xmlattr>.status_message", capacity_rejected ?
-          "Virtual display client limit reached" :
-          "Failed to compose the Linux private streaming displays");
+          "The PC has reached its virtual display limit. Close another stream and try again." :
+          "The PC couldn't set up its streaming display.");
         tree.put("root.gamesession", 0);
         return;
       }
@@ -5846,7 +5869,7 @@ launch_session->exact_target_hold.reset();
       noop_builder.set_session(*launch_session);
       if (!display_helper_integration::apply(noop_builder.build())) {
         if (launch_session->virtual_display) {
-          const std::string status_message = "Failed to activate the Linux private streaming display.";
+          const std::string status_message = "The PC couldn't activate its streaming display.";
           BOOST_LOG(error) << status_message;
           tree.put("root.<xmlattr>.status_code", 503);
           tree.put("root.<xmlattr>.status_message", status_message);
@@ -5889,7 +5912,7 @@ launch_session->exact_target_hold.reset();
 #endif
 
       if (encoder_probe_failed && !is_input_only) {
-        const std::string status_message = "Failed to initialize a video encoder on the selected adapter.";
+        const std::string status_message = "The PC couldn't start its video encoder. Choose another encoder in Apollo and try again.";
         BOOST_LOG(error) << status_message;
         tree.put("root.<xmlattr>.status_code", 503);
         tree.put("root.<xmlattr>.status_message", status_message);
@@ -5961,7 +5984,7 @@ launch_session->exact_target_hold.reset();
               BOOST_LOG(error) << "NVHTTP launch trace #" << trace_id << " requested app was not found.";
             }
             tree.put("root.<xmlattr>.status_code", 404);
-            tree.put("root.<xmlattr>.status_message", "Cannot find requested application");
+            tree.put("root.<xmlattr>.status_message", "That app isn't available on the PC.");
             tree.put("root.gamesession", 0);
             return;
           }
@@ -5979,7 +6002,7 @@ launch_session->exact_target_hold.reset();
             tree.put("root.<xmlattr>.status_code", err);
             tree.put(
               "root.<xmlattr>.status_message",
-              err == 503 ? "Failed to initialize video capture/encoding. Is a display connected and turned on?" : "Failed to start the specified application"
+              err == 503 ? "Failed to initialize video capture/encoding. Check that a display is connected and turned on." : "The PC couldn't start that app."
             );
             tree.put("root.gamesession", 0);
 
@@ -5988,7 +6011,7 @@ launch_session->exact_target_hold.reset();
         }
       } else {
         tree.put("root.<xmlattr>.status_code", 403);
-        tree.put("root.<xmlattr>.status_message", "How did you get here?");
+        tree.put("root.<xmlattr>.status_message", "The PC rejected the stream request. Try again.");
         tree.put("root.gamesession", 0);
       }
 
@@ -6023,13 +6046,13 @@ launch_session->exact_target_hold.reset();
         tree.put("root.resume", 0);
         tree.put("root.gamesession", 0);
         tree.put("root.<xmlattr>.status_code", 403);
-        tree.put("root.<xmlattr>.status_message", "Paired client authorization was revoked before stream admission");
+        tree.put("root.<xmlattr>.status_message", "This device's permission to stream was turned off on the PC.");
         return;
       }
       if (!rtsp_stream::launch_session_raise(launch_session)) {
         if (appid > 0) proc::proc.terminate(false, true, false, true, true);
         tree.put("root.<xmlattr>.status_code", 409);
-        tree.put("root.<xmlattr>.status_message", "RTSP pending session admission was rejected");
+        tree.put("root.<xmlattr>.status_message", "The PC couldn't start the stream. Try again.");
         tree.put("root.gamesession", 0);
         return;
       }
@@ -6092,9 +6115,10 @@ launch_session->exact_target_hold.reset();
     auto verified_client = get_verified_cert(request);
     const auto request_client_identity = resolve_client_identity(request, verified_client);
     if (!verified_client || request_client_identity.uuid.empty()) {
+      BOOST_LOG(warning) << "Rejected a launch or resume request without a paired TLS client identity.";
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 403);
-      tree.put("root.<xmlattr>.status_message", "A paired TLS client identity is required");
+      tree.put("root.<xmlattr>.status_message", "This device isn't paired with the PC. Pair it again.");
       return;
     }
     if (!has_client_perm(verified_client, PERM::_allow_view)) {
@@ -6113,7 +6137,7 @@ launch_session->exact_target_hold.reset();
     if (current_appid <= 0) {
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "No running app to resume");
+      tree.put("root.<xmlattr>.status_message", "There's no running app on the PC to resume.");
 
       return;
     }
@@ -6125,7 +6149,7 @@ launch_session->exact_target_hold.reset();
     ) {
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Missing a required resume parameter");
+      tree.put("root.<xmlattr>.status_message", "The PC rejected the stream request. Try again.");
 
       return;
     }
@@ -6133,9 +6157,10 @@ launch_session->exact_target_hold.reset();
     // Keep the resume gate explicit at this point as well: runtime overrides
     // below must remain bound to the paired TLS identity established above.
     if (!verified_client || request_client_identity.uuid.empty()) {
+      BOOST_LOG(warning) << "Rejected a launch or resume request without a paired TLS client identity.";
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 403);
-      tree.put("root.<xmlattr>.status_message", "A paired TLS client identity is required");
+      tree.put("root.<xmlattr>.status_message", "This device isn't paired with the PC. Pair it again.");
       return;
     }
 
@@ -6251,7 +6276,7 @@ launch_session->exact_target_hold.reset();
       tree.put("root.<xmlattr>.status_code", 400);
       tree.put(
         "root.<xmlattr>.status_message",
-        "Another stream is active with a different capture adapter selection"
+        "Another device is already streaming with a different capture adapter."
       );
       return;
     }
@@ -6300,7 +6325,7 @@ launch_session->exact_target_hold.reset();
 #ifndef _WIN32
     if (launch_session->requested_resolution_only) {
       tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "Requested-resolution catalog requires the Windows bundled virtual display producer control 3.8 or later.");
+      tree.put("root.<xmlattr>.status_message", "The PC's virtual display driver is too old to match the requested resolution. Update Apollo on the PC.");
       return;
     }
 #endif
@@ -6511,7 +6536,7 @@ launch_session->exact_target_hold.reset();
         !VDISPLAY::allowsSharedCatalogCapture())) {
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 409);
-      tree.put("root.<xmlattr>.status_message", "Requested-resolution catalog is private, or the existing capture catalog could not be verified; this client cannot share it.");
+      tree.put("root.<xmlattr>.status_message", "This PC's display can't be shared with another device.");
       return;
     }
     if (!joining_existing_game_output) {
@@ -6541,7 +6566,7 @@ launch_session->exact_target_hold.reset();
     if (launch_session->normal_vdd_capacity_rejected) {
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 409);
-      tree.put("root.<xmlattr>.status_message", "Virtual display client limit reached");
+      tree.put("root.<xmlattr>.status_message", "The PC has reached its virtual display limit. Close another stream and try again.");
       return;
     }
 #elif defined(__linux__)
@@ -6578,8 +6603,8 @@ launch_session->exact_target_hold.reset();
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", capacity_rejected ? 409 : 503);
       tree.put("root.<xmlattr>.status_message", capacity_rejected ?
-        "Virtual display client limit reached" :
-        "Failed to compose the Linux private streaming displays");
+        "The PC has reached its virtual display limit. Close another stream and try again." :
+        "The PC couldn't set up its streaming display.");
       return;
     }
     if (!prepared.output_name.empty()) {
@@ -6673,7 +6698,7 @@ launch_session->exact_target_hold.reset();
         noop_builder.set_session(*launch_session);
         if (!display_helper_integration::apply(noop_builder.build())) {
           if (launch_session->virtual_display) {
-            const std::string status_message = "Failed to activate the Linux private streaming display.";
+            const std::string status_message = "The PC couldn't activate its streaming display.";
             BOOST_LOG(error) << status_message;
             tree.put("root.resume", 0);
             tree.put("root.<xmlattr>.status_code", 503);
@@ -6715,7 +6740,7 @@ launch_session->exact_target_hold.reset();
 #endif
 
       if (encoder_probe_failed && !launch_session->input_only) {
-        const std::string status_message = "Failed to initialize a video encoder on the selected adapter.";
+        const std::string status_message = "The PC couldn't start its video encoder. Choose another encoder in Apollo and try again.";
         tree.put("root.resume", 0);
         tree.put("root.<xmlattr>.status_code", 503);
         tree.put("root.<xmlattr>.status_message", status_message);
@@ -6729,7 +6754,7 @@ launch_session->exact_target_hold.reset();
       BOOST_LOG(error) << "Rejecting client that cannot comply with mandatory encryption requirement"sv;
 
       tree.put("root.<xmlattr>.status_code", 403);
-      tree.put("root.<xmlattr>.status_message", "Encryption is mandatory for this host but unsupported by the client");
+      tree.put("root.<xmlattr>.status_message", "This device can't play the encrypted stream the PC requires. Change encryption in Apollo.");
       tree.put("root.gamesession", 0);
 
       return;
@@ -6761,7 +6786,7 @@ launch_session->exact_target_hold.reset();
       tree.put("root.resume", 0);
       tree.put("root.gamesession", 0);
       tree.put("root.<xmlattr>.status_code", 403);
-      tree.put("root.<xmlattr>.status_message", "Paired client authorization was revoked before stream admission");
+      tree.put("root.<xmlattr>.status_message", "This device's permission to stream was turned off on the PC.");
       return;
     }
 #ifdef _WIN32
@@ -6775,7 +6800,7 @@ launch_session->exact_target_hold.reset();
     if (!session_admitted) {
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 409);
-      tree.put("root.<xmlattr>.status_message", "RTSP pending session admission was rejected");
+      tree.put("root.<xmlattr>.status_message", "The PC couldn't start the stream. Try again.");
       return;
     }
 #ifdef _WIN32
@@ -6824,9 +6849,10 @@ launch_session->exact_target_hold.reset();
     auto verified_client = get_verified_cert(request);
     const auto request_client_identity = resolve_client_identity(request, verified_client);
     if (!verified_client || request_client_identity.uuid.empty()) {
+      BOOST_LOG(warning) << "Rejected a cancel request without a paired TLS client identity.";
       tree.put("root.cancel", 0);
       tree.put("root.<xmlattr>.status_code", 403);
-      tree.put("root.<xmlattr>.status_message", "A paired TLS client identity is required");
+      tree.put("root.<xmlattr>.status_message", "This device isn't paired with the PC. Pair it again.");
       return;
     }
     if (!has_client_perm(verified_client, PERM::launch)) {
@@ -6870,8 +6896,8 @@ launch_session->exact_target_hold.reset();
       tree.put(
         "root.<xmlattr>.status_message",
         remote_sessions_active ?
-          "Only the configured running-game owner may cancel this game while Remote Input or Remote Monitor is active" :
-          "No running app is available to cancel"
+          "Only the device that started this app can stop it while remote input is active." :
+          "There's no running app to stop."
       );
       return;
     }
@@ -7080,7 +7106,7 @@ launch_session->exact_target_hold.reset();
     if (requested <= 0) {
       tree.put("root.bitrate", 0);
       tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Missing or invalid bitrate parameter");
+      tree.put("root.<xmlattr>.status_message", "The PC didn't understand that bitrate setting.");
       return;
     }
 
@@ -7103,14 +7129,14 @@ launch_session->exact_target_hold.reset();
     if (updated < 0) {
       tree.put("root.bitrate", 0);
       tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Requested bitrate cannot fit the configured video pacing ceiling with FEC and packet headers");
+      tree.put("root.<xmlattr>.status_message", "That bitrate is too high for this PC's stream settings.");
       return;
     }
     if (updated <= 0) {
       BOOST_LOG(warning) << "Bitrate change requested by ["sv << verified_client->name << "] but no matching active session was found"sv;
       tree.put("root.bitrate", 0);
       tree.put("root.<xmlattr>.status_code", 404);
-      tree.put("root.<xmlattr>.status_message", "No active session for this client");
+      tree.put("root.<xmlattr>.status_message", "This device doesn't have an active stream.");
       return;
     }
 
@@ -7429,7 +7455,7 @@ launch_session->exact_target_hold.reset();
 
       tree.put("root.<xmlattr>.status_code"s, 401);
       tree.put("root.<xmlattr>.query"s, req->path);
-      tree.put("root.<xmlattr>.status_message"s, "The client is not authorized. Certificate verification failed."s);
+      tree.put("root.<xmlattr>.status_message"s, "This device isn't authorized. Pair it again."s);
     };
 
     auto run_on_blocking_pool = [](thread_pool_util::ThreadPool &pool, auto task) {

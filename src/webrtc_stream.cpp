@@ -3293,7 +3293,7 @@ namespace webrtc_stream {
         // proc_t::terminate() leaves the app id at -1 and nothing resets it to 0, so any
         // non-positive id means nothing is running.
         if (current_app_id <= 0) {
-          return std::string {"No running app to resume"};
+          return std::string {"There's no running app on the PC to resume."};
         }
         if (requested_app_id > 0 && requested_app_id != current_app_id) {
           return std::string {"Requested app is not running"};
@@ -3538,14 +3538,14 @@ namespace webrtc_stream {
 
           const bool probe_failed = video::probe_encoders();
           if (probe_failed) {
-            return std::string {"Failed to initialize a video encoder on the selected adapter."};
+            return std::string {"The PC couldn't start its video encoder. Choose another encoder in Apollo and try again."};
           }
         } else {
           BOOST_LOG(debug) << "WebRTC encoder probe skipped (matching selected-GPU cache).";
         }
 #else
         if (video::probe_encoders()) {
-          return std::string {"Failed to initialize video capture/encoding. Is a display connected and turned on?"};
+          return std::string {"Failed to initialize video capture/encoding. Check that a display is connected and turned on."};
         }
 #endif
       }

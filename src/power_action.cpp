@@ -37,7 +37,7 @@ namespace nvhttp::power_action {
   response_t service_t::capabilities(const hooks_t &hooks, clock::time_point now) {
     const auto caller = hooks.authority();
     if (caller.uuid.empty()) {
-      return {401, "A paired TLS client identity is required"};
+      return {401, "This device isn't paired with the PC. Pair it again."};
     }
     response_t result;
     result.supported = hooks.supported();
@@ -58,7 +58,7 @@ namespace nvhttp::power_action {
     }
     result.token = new_token();
     if (result.token.empty()) {
-      return {503, "Could not create a sleep request token"};
+      return {503, "The PC couldn't prepare the sleep request. Try again."};
     }
     tokens.insert_or_assign(caller.uuid, token_t {result.token, now + token_lifetime});
     result.available = true;
@@ -71,30 +71,30 @@ namespace nvhttp::power_action {
       return result_e::refused;
     };
     if (request.method != "POST") {
-      return refuse(405, "Use POST for a sleep request");
+      return refuse(405, "Use POST to request sleep.");
     }
     if (!request.valid_shape || !valid_token(request.token)) {
-      return refuse(400, "Expected one sleep token and an empty body; browser origins are not accepted");
+      return refuse(400, "The sleep request was malformed. Try again.");
     }
     const auto caller = hooks.authority();
     if (caller.uuid.empty()) {
-      return refuse(401, "A paired TLS client identity is required");
+      return refuse(401, "This device isn't paired with the PC. Pair it again.");
     }
     if (!caller.allow_sleep) {
-      return refuse(403, "Sleep control is disabled for this paired client");
+      return refuse(403, "Sleep isn't allowed for this device. Turn it on in Apollo.");
     }
     if (!hooks.supported()) {
-      return refuse(501, "Native sleep control is unavailable on this host");
+      return refuse(501, "This PC can't sleep on request.");
     }
     std::unique_lock gate(lifecycle_gate, std::try_to_lock);
     if (!gate.owns_lock() || hooks.activity().busy()) {
-      return refuse(409, "End all applications and sessions before requesting sleep");
+      return refuse(409, "Close the running app and any streams before asking the PC to sleep.");
     }
     {
       std::lock_guard lock(token_mutex);
       const auto it = tokens.find(caller.uuid);
       if (it == tokens.end() || it->second.expires <= now || it->second.value != request.token) {
-        return refuse(409, "Sleep token expired or already used; confirm the action again");
+        return refuse(409, "The sleep request expired. Confirm it again.");
       }
       // Consume before publishing acceptance. Replays after wake or a failed
       // response cannot suspend again. A new GET invalidates an older token.

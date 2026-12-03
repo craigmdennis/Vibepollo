@@ -96,7 +96,7 @@ namespace nvhttp::dispatch {
     boost::property_tree::ptree tree;
     tree.put(std::string("root.") + operation, 0);
     tree.put("root.<xmlattr>.status_code", 503);
-    tree.put("root.<xmlattr>.status_message", "Stream request canceled by the host end-stream shortcut. Submit a new request.");
+    tree.put("root.<xmlattr>.status_message", "The PC stopped this stream request. Try again.");
     std::ostringstream data;
     boost::property_tree::write_xml(data, tree);
     response->write(data.str());
@@ -113,7 +113,7 @@ namespace nvhttp::dispatch {
     boost::property_tree::ptree tree;
     tree.put(std::string("root.") + operation, 0);
     tree.put("root.<xmlattr>.status_code", 503);
-    tree.put("root.<xmlattr>.status_message", "Another stream operation is still running. Retry after it completes; if this persists, check the host GPU and system-sleep logs.");
+    tree.put("root.<xmlattr>.status_message", "The PC is still starting another stream. Wait a moment, then try again.");
     std::ostringstream data;
     boost::property_tree::write_xml(data, tree);
     response->write(data.str());
