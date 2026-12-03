@@ -172,7 +172,7 @@ namespace platf::linux_private_display {
     command_result_t run_doctor(const std::vector<std::string> &arguments, const bool mutating = false) {
       command_result_t result;
       auto target_mutation = mutating ? display_target::leases().begin_mutation() : display_target::registry_t::mutation_t {};
-      if (mutating && !target_mutation) { result.stderr_text = "Exact target borrowers still hold display leases."; return result; }
+      if (mutating && !target_mutation) { result.stderr_text = "Another device is still using the PC's display. Try again in a moment."; return result; }
       if (linux_display::hyprland_kms_session()) {
         result.stderr_text = "KScreen operations are unsupported by the Hyprland KMS backend";
         return result;
@@ -1294,7 +1294,7 @@ namespace platf::linux_private_display {
     const bool allow_display_changes
   ) {
     auto target_mutation = display_target::leases().begin_mutation();
-    if (!target_mutation) return {.requested = true, .error = "Exact target borrowers still hold display leases."};
+    if (!target_mutation) return {.requested = true, .error = "Another device is still using the PC's display. Try again in a moment."};
     prepare_result_t result;
 
     if (!session.display_power_guard) {
@@ -1302,7 +1302,7 @@ namespace platf::linux_private_display {
     }
     if (!session.display_power_guard) {
       result.requested = true;
-      result.error = "The desktop display could not be woken for streaming";
+      result.error = "The PC's display didn't wake up. Wake it and try again.";
       session.virtual_display_failed = true;
       return result;
     }
@@ -1334,7 +1334,7 @@ namespace platf::linux_private_display {
       const auto identity = reservation_identity(session, shared);
       const auto output_name = reserve_output(manager, identity, no_active_sessions, shared);
       if (!output_name) {
-        result.error = "No unreserved Linux private display could be connected";
+        result.error = "The PC couldn't set up a private display. Close other streams and try again.";
       } else {
         const auto configuration = query_configuration();
         const auto *output = configuration ? find_output(*configuration, *output_name) : nullptr;
@@ -1343,7 +1343,7 @@ namespace platf::linux_private_display {
           manager.newly_connected_reservations.erase(identity);
           // A failed query is not permission to unplug a potentially last-live
           // output. Guarded restoration discovers this released connector.
-          result.error = "The leased Linux private display was not published by KScreen";
+          result.error = "The PC's display didn't finish starting. Try again.";
           session.virtual_display_failed = true;
           return false;
         }

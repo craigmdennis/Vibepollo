@@ -552,7 +552,7 @@ namespace remote_session {
       std::lock_guard lock {monitor_runtime_hooks_mutex};
       activate = monitor_runtime_hooks.activate_or_resume;
     }
-    return activate ? activate(client_uuid, client_label, requested_mode, hdr_requested, generation) : monitor_runtime_state_t {.retryable = true, .error = "Remote Monitor topology is not ready."};
+    return activate ? activate(client_uuid, client_label, requested_mode, hdr_requested, generation) : monitor_runtime_state_t {.retryable = true, .error = "The PC's display isn't ready for streaming yet. Try again in a moment."};
   }
 
   void register_exact_target_probe(display_target::probe_t probe) {
@@ -568,7 +568,7 @@ namespace remote_session {
 
   monitor_runtime_state_t borrow_monitor_target(const std::string_view client, const std::uint64_t generation, const display_target::descriptor_t &target, const display_target::mode_t mode, const std::optional<std::string> requested_output) {
 #ifndef SUNSHINE_EXPERIMENTAL_TARGET_LEASES
-    return {.error = "Exact target borrowing is an experimental private prototype and is disabled in this build.", .conflict = true};
+    return {.error = "This PC doesn't allow borrowing another device's display.", .conflict = true};
 #else
     display_target::probe_t probe;
     { std::lock_guard lock {monitor_runtime_hooks_mutex}; probe = exact_target_probe; }
@@ -582,7 +582,7 @@ namespace remote_session {
       return observation;
     };
     auto result = display_target::leases().acquire(std::string {client}, generation, target, mode, checked_probe);
-    if (output_conflict) result.error = "The paired-client output override conflicts with the retained exact target.";
+    if (output_conflict) result.error = "This device's display setting conflicts with the display already in use.";
     const bool accepted = bool(result);
     return {.accepted = accepted, .ready = bool(result), .output = result.output,
       .error = result.error, .hdr_enabled = mode.hdr, .target_hold = std::move(result.hold),
@@ -599,7 +599,7 @@ namespace remote_session {
       std::lock_guard lock {monitor_runtime_hooks_mutex};
       snapshot = monitor_runtime_hooks.snapshot;
     }
-    return snapshot ? snapshot(client_uuid, generation) : monitor_runtime_state_t {.retryable = true, .error = "Remote Monitor topology is not ready."};
+    return snapshot ? snapshot(client_uuid, generation) : monitor_runtime_state_t {.retryable = true, .error = "The PC's display isn't ready for streaming yet. Try again in a moment."};
   }
 
   bool release_monitor(const std::string_view client_uuid, const std::uint64_t generation, const std::string_view reason) {

@@ -6085,7 +6085,7 @@ namespace confighttp {
           auto launch_session = nvhttp::make_launch_session(true, false, request->parse_query_string(), &named_cert);
           auto err = proc::proc.execute(app, launch_session);
           if (err) {
-            bad_request(response, request, err == 503 ? "Failed to initialize video capture/encoding. Is a display connected and turned on?" : "Failed to start the specified application");
+            bad_request(response, request, err == 503 ? "Failed to initialize video capture/encoding. Check that a display is connected and turned on." : "The PC couldn't start that app.");
           } else {
             output_tree["status"] = true;
             send_response(response, output_tree);
