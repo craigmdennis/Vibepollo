@@ -595,7 +595,7 @@ Default: `disabled`.
 
 ### back_button_hold_guide_rumble
 
-When `back_button_hold_guide` is enabled, send a short rumble to the client's controller
+When `back_button_hold_guide` is enabled, send a short rumble on the large motor of the client's controller
 at the moment the emulated Guide button starts being held, so the player knows a chord
 button can be pressed. After the pulse, the game's last rumble is resent so an ongoing game
 rumble resumes (Moonlight clients; WebRTC clients receive a plain stop). Ignored when

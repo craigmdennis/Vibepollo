@@ -1795,7 +1795,10 @@ namespace input {
               // game rumble, and the restore resends the game's last rumble once the pulse ends.
               if (config::input.back_button_hold_guide_rumble && config::input.forward_rumble) {
                 using role_e = platf::gamepad_feedback_msg_t::rumble_role_e;
-                auto pulse = platf::gamepad_feedback_msg_t::make_rumble(controller, 0x8000, 0x8000);
+                // Large motor only: clients such as Moonlight on tvOS drive each motor from its own
+                // haptic engine. A pulse on both motors was felt as a strong buzz followed by a weak
+                // one, likely because the two engines do not start together.
+                auto pulse = platf::gamepad_feedback_msg_t::make_rumble(controller, 0x8000, 0);
                 pulse.rumble_role = role_e::indicator;
                 static_cast<void>(platf::raise_gamepad_feedback(*input->feedback_queue, pulse));
                 task_pool.pushDelayed([input, controller]() {
