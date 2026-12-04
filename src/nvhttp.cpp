@@ -4813,6 +4813,9 @@ namespace nvhttp {
           .owner_uuid = active_session.client_uuid,
           .generation = active_session_generation(active_session),
           .app = current_app ? remote_session::app_t {static_cast<std::int32_t>(util::from_view(current_app->id)), current_app->uuid, current_app->name, false} : remote_session::app_t {},
+          // The configured Terminate app is never catalogue-visible, so input-only
+          // mode needs the synthetic control to give the owner a way to quit.
+          .owner_terminate = show_terminate_entry,
         };
         const auto remote_gate = remote_role_gate_snapshot_for_client(identity.uuid);
         auto projection = remote_session::project(

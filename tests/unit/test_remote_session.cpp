@@ -58,6 +58,21 @@ TEST(RemoteSession, CatalogueProjectionMatchesCallerOwnershipMatrix) {
   ASSERT_EQ(owner.catalogue.size(), 4);
   EXPECT_EQ(owner.catalogue[0].title, "One");
 
+  // Input-only mode hides the other apps, so the owner gets a Terminate tile.
+  auto input_only_game = game();
+  input_only_game.owner_terminate = true;
+  const auto input_only_owner = remote_session::project(caller("owner"), input_only_game, {}, configured, false);
+  ASSERT_EQ(input_only_owner.catalogue.size(), 5);
+  EXPECT_EQ(input_only_owner.catalogue[2].id, remote_session::terminate_id);
+  EXPECT_EQ(input_only_owner.catalogue[3].id, remote_session::input_id);
+  EXPECT_EQ(input_only_owner.catalogue[4].id, remote_session::monitor_id);
+  const auto owner_terminate = remote_session::dispatch(caller("owner"), input_only_game, {}, remote_session::control_e::terminate);
+  EXPECT_TRUE(owner_terminate.allowed);
+  EXPECT_TRUE(owner_terminate.terminate);
+  const auto owner_without_terminate =
+    remote_session::project(caller("owner", true, true, false), input_only_game, {}, configured, false);
+  EXPECT_EQ(owner_without_terminate.catalogue.size(), 4);
+
   const auto normal_observer = remote_session::project(caller("other"), game(), {}, configured, false);
   EXPECT_TRUE(normal_observer.free);
   EXPECT_EQ(normal_observer.current_game, 0);

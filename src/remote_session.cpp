@@ -314,6 +314,9 @@ namespace remote_session {
       result.free = false;
       result.current_game = game.app.id;
       result.catalogue = visible_configured;
+      if (game.owner_terminate && caller.may_terminate) {
+        result.catalogue.push_back(synthetic(control_e::terminate));
+      }
       result.catalogue.push_back(synthetic(control_e::input));
       result.catalogue.push_back(synthetic(control_e::monitor));
       return result;
