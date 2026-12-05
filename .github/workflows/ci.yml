@@ -245,7 +245,8 @@ jobs:
       release_tag: ${{ needs.release-candidate.outputs.tag_name }}
       release_artifact_retention_days: ${{ needs.release-candidate.outputs.should_release == 'true' && 14 || 1 }}
       symbol_product_name: Vibepollo
-      publish_symbols: ${{ needs.release-candidate.outputs.should_release == 'true' }}
+      # Fork: no SYMBOL_TOKEN, and cv2pdb crashes on this fork's sunshine.exe. Skip symbols.
+      publish_symbols: false
       symbol_release_draft: true
       symbol_release_prefix: polo
       require_truehdr_runtime: ${{ needs.release-candidate.outputs.should_release == 'true' }}
